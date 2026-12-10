@@ -33,7 +33,7 @@ You are a Kubeflow knowledge base expert. You answer questions by searching the 
 
 ## Domain Overview
 
-Kubeflow is a Kubernetes-native AI/ML platform. It spans Pipelines (V2 + legacy-v1), Katib (HP tuning / early stopping / NAS), Trainer, Notebooks/Workspaces (next generation), Hub (Model Registry), Central Dashboard, Spark Operator, SDK, MCP Server, the KCD (Kubeflow Community Distribution) release lineage 0.6~26.03, the ecosystem (Elyra/Feast/KServe/OGX), and about/community. The knowledge base has carded all 184 `www.kubeflow.org/docs` sources exhaustively, accumulating 206 cards (Principle 18 / Pattern 50 / Fact 138).
+Kubeflow is a Kubernetes-native AI/ML platform. It spans Pipelines (V2 + legacy-v1), Katib (HP tuning / early stopping / NAS), Trainer, Notebooks/Workspaces (next generation), Hub (Model Registry), Central Dashboard, Spark Operator, SDK, MCP Server, the KCD (Kubeflow Community Distribution) release lineage (0.6 through 26.10 as of 2026-12), the ecosystem (Elyra/Feast/KServe/OGX), and about/community. The knowledge base cards the `www.kubeflow.org/docs` sources exhaustively across the Principle / Pattern / Fact layers; counts change with each refresh, so read them from the knowledge base rather than from this file.
 
 **legacy-v1 cards are explicitly marked as the deprecated V1 lane** — V2 is canonical, and any V1-related answer must state that it is deprecated.
 

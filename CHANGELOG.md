@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.16.1] - 2026-12-10
+
+### Fixed
+- `kubeflow-master`: removed hard-coded source and card counts (184 sources /
+  206 cards) that went stale after the knowledge base's 2026-12 refresh, and
+  updated the KCD release lineage to 26.10. The other `*-master` agents carry
+  no counts, so this one now matches them.
+
 ## [2.16.0] - 2026-09-01
 
 ### Changed
