@@ -204,8 +204,13 @@ templates/project/
 
 ### PreToolUse (도구 실행 전)
 - **민감 파일 보호**: `.env`, `.pem`, `.key`, `.secret`, `credentials`, `token.json`, `id_rsa` 편집 차단
-- **위험 명령 차단**: `rm -rf /`, `sudo`, `chmod 777`, `mkfs`, fork bomb 차단
-- **린트 체크**: `git commit` 전 `ruff check` 실행
+- **위험 명령 차단**: `rm -rf /`·`~`, `sudo`, `chmod 777`, `mkfs`, 디스크 장치 쓰기, fork bomb 차단
+- **커밋 가드**: `main`/`master` 직접 커밋 차단 (`.claude/allow-main-commits` 파일로 저장소별 해제), `git commit` 전 린트 실패를 Claude에게 보고 (수정·차단 없음)
+
+### 입력 계약
+훅 스크립트(`hooks/*.py`, python3 3.9 이상)는 Claude Code가 stdin으로 주는 JSON에서 `tool_input.file_path`, `tool_input.command`, `cwd`를 읽는다. 차단은 exit 2 + stderr 메시지로 한다. 차단하지 않고 Claude에게 알릴 내용은 `hookSpecificOutput.additionalContext` JSON으로 낸다 (exit 0의 일반 stdout은 Claude에게 보이지 않는다). 입력을 읽을 수 없으면 exit 1로 오류를 드러낸다.
+
+Bash 명령은 `hooks/shell_parse.py`가 단순 명령 단위로 나눈다. 따옴표, heredoc 본문, 주석, 줄 이음, 서브셸, 명령 치환을 구분하고, 환경 변수 대입과 `time`·`env`·`xargs` 같은 접두어를 벗겨 실제 실행되는 프로그램을 본다. 커밋 가드는 훅이 명령 실행 전에 돈다는 점 때문에 명령 안의 `cd`, `git -C`, 브랜치 전환을 따라가 커밋이 떨어질 저장소와 브랜치를 판단한다.
 
 ---
 

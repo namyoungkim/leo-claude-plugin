@@ -21,8 +21,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "cd $CLAUDE_PROJECT_DIR && FILE=$(echo $CLAUDE_FILE_PATH 2>/dev/null | grep -E '\\.(ts|tsx|js|jsx)$'); if [ -n \"$FILE\" ]; then pnpm exec prettier --write \"$FILE\" 2>/dev/null; pnpm exec eslint --fix \"$FILE\" 2>/dev/null; fi; true",
-            "timeout": 15000
+            "command": "command -v jq >/dev/null 2>&1 || { echo 'format hook: jq is required' >&2; exit 1; }; f=$(jq -r '.tool_input.file_path // empty'); case \"$f\" in *.ts|*.tsx|*.js|*.jsx) cd \"$CLAUDE_PROJECT_DIR\" || exit 0; pnpm exec prettier --write \"$f\" 2>/dev/null; pnpm exec eslint --fix \"$f\" 2>/dev/null ;; esac; true",
+            "timeout": 15
           }
         ]
       }

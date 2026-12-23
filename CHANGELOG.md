@@ -9,6 +9,60 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.0.0] - 2026-12-23
+
+Major version: hook behavior changes. Hooks that never ran now block.
+
+### Fixed
+- Hooks never ran in a real session (#90). They read `$CLAUDE_FILE_PATH` and
+  `$CLAUDE_BASH_COMMAND`, which Claude Code does not set, so sensitive-file
+  protection, dangerous-command blocking and auto-format passed every input
+  without an error; the commit hooks used the matcher `Bash(git commit:*)`,
+  which never matches a tool name. The hooks are now Python scripts under
+  `hooks/` that read the JSON on stdin; blocks report their reason on stderr,
+  and input that cannot be read is a visible error (exit 1), not a pass.
+  They need `python3` 3.9 or later and no packages.
+- Bash commands are read by `hooks/shell_parse.py`, which honors quotes,
+  here-docs, comments, subshells and command substitutions, and strips
+  assignments and wrappers such as `time`, `env` and `xargs`. Text inside a
+  string is no longer taken for a command, and `FOO=1 sudo ls` no longer
+  slips through. Here-docs, arrays, `case` patterns, `[[ ]]` tests and
+  function definitions are read by the same lexer; no regex runs over the
+  raw command.
+- The commit guard follows `cd`, `git -C` and branch switches inside the
+  command: `git switch -c feature/x && git commit` on main is allowed, and
+  `git switch main && git commit` on a feature branch is blocked. The first
+  commit of a new repository is allowed.
+- `skills/*-standards/references/settings-snippet.json`: same stdin fix;
+  timeouts were written in milliseconds (15000/30000) where the unit is
+  seconds. The type-check and lint snippets now exit 2 on failure so the
+  diagnostics reach Claude.
+- The Stop hook prints its `/reflect` reminder as a `systemMessage`, the form
+  that is shown to the user.
+
+### Added
+- `tests/hooks/test-hooks.sh`: behavioral tests that feed the hooks stdin JSON
+  and check blocked and allowed inputs. `scripts/validate.sh` runs them in
+  place of the old exit-code check, which set the unset variables itself and
+  so passed hooks that did nothing.
+- A repository can opt out of the main-commit block with a
+  `.claude/allow-main-commits` file.
+
+### Changed
+- Now that these hooks run, three behaviors were narrowed on purpose:
+  - Pre-commit lint reports failures to Claude and no longer runs `--fix`
+    (the old commands would have rewritten the working tree after staging).
+  - `rm -r` is blocked when any target is `/` or the home directory
+    (`~`, `$HOME`, `~/*`); `rm -rf /tmp/x` passes. `dd`, `tee` and redirects
+    are blocked only onto a disk device, so `of=/dev/null` passes. `doas`
+    is blocked like `sudo`.
+  - TypeScript/JavaScript files are formatted with the project's own
+    prettier (`node_modules/.bin`) or one on `PATH`; `npx` is no longer
+    used, since it fails or downloads when the project has none.
+  - Sensitive-file matching is on whole file and directory names:
+    `src/credentials.py`, `design-token.json` and `id_rsa.pub` are editable,
+    as are `.env.example`-style templates.
+
 ## [2.16.1] - 2026-12-10
 
 ### Fixed

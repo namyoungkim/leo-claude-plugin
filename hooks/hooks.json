@@ -1,5 +1,5 @@
 {
-  "description": "세션 컨텍스트 자동 로딩, 자동 포맷팅, 커밋 전 린트, 민감 파일 보호, 위험 명령 차단, 세션 종료 시 회고 제안",
+  "description": "세션 컨텍스트 자동 로딩, 자동 포맷팅, main 직접 커밋 차단과 커밋 전 린트 보고, 민감 파일 보호, 위험 명령 차단, 세션 종료 시 회고 제안",
   "hooks": {
     "SessionStart": [
       {
@@ -19,64 +19,20 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash -c 'if [[ \"$CLAUDE_FILE_PATH\" == *.py ]]; then if command -v ruff >/dev/null 2>&1; then ruff format \"$CLAUDE_FILE_PATH\"; fi; fi'",
-            "timeout": 10
-          },
-          {
-            "type": "command",
-            "command": "bash -c 'if [[ \"$CLAUDE_FILE_PATH\" == *.rs ]]; then if command -v rustfmt >/dev/null 2>&1; then rustfmt \"$CLAUDE_FILE_PATH\"; fi; fi'",
-            "timeout": 10
-          },
-          {
-            "type": "command",
-            "command": "bash -c 'if [[ \"$CLAUDE_FILE_PATH\" == *.go ]]; then if command -v gofmt >/dev/null 2>&1; then gofmt -w \"$CLAUDE_FILE_PATH\"; fi; fi'",
-            "timeout": 10
-          },
-          {
-            "type": "command",
-            "command": "bash -c 'if echo \"$CLAUDE_FILE_PATH\" | grep -qE \"\\.(ts|tsx|js|jsx)$\"; then if command -v prettier >/dev/null 2>&1; then prettier --write \"$CLAUDE_FILE_PATH\"; elif command -v npx >/dev/null 2>&1; then npx --no-install prettier --write \"$CLAUDE_FILE_PATH\"; fi; fi'",
-            "timeout": 10
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/format_on_edit.py\"",
+            "timeout": 15
           }
         ]
       }
     ],
     "PreToolUse": [
       {
-        "matcher": "Bash(git commit:*)",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "bash -c 'BRANCH=$(git branch --show-current 2>/dev/null); if [[ \"$BRANCH\" == \"main\" || \"$BRANCH\" == \"master\" ]]; then echo \"{\\\"decision\\\": \\\"block\\\", \\\"reason\\\": \\\"main 브랜치 직접 커밋 금지. 브랜치를 생성하세요: git checkout -b feature/xxx\\\"}\" && exit 2; fi'",
-            "timeout": 5
-          },
-          {
-            "type": "command",
-            "command": "bash -c 'if command -v ruff >/dev/null 2>&1; then ruff check . --fix 2>&1 | head -20; fi'",
-            "timeout": 30
-          },
-          {
-            "type": "command",
-            "command": "bash -c 'if command -v cargo >/dev/null 2>&1 && [[ -f Cargo.toml ]]; then cargo clippy --all-targets --fix --allow-dirty 2>&1 | head -20; fi'",
-            "timeout": 30
-          },
-          {
-            "type": "command",
-            "command": "bash -c 'if command -v golangci-lint >/dev/null 2>&1 && [[ -f go.mod ]]; then golangci-lint run --fix 2>&1 | head -20; fi'",
-            "timeout": 30
-          },
-          {
-            "type": "command",
-            "command": "bash -c 'if command -v eslint >/dev/null 2>&1 && [[ -f package.json ]]; then eslint . --fix 2>&1 | head -20; fi'",
-            "timeout": 30
-          }
-        ]
-      },
-      {
         "matcher": "Edit|Write",
         "hooks": [
           {
             "type": "command",
-            "command": "bash -c 'echo \"$CLAUDE_FILE_PATH\" | grep -qiE \"(\\.env($|\\.\\w+)|\\.pem$|\\.key$|secrets/|credentials|token\\.json$|id_rsa|\\.aws/|kubeconfig|\\.ssh/)\" && echo \"{\\\"decision\\\": \\\"block\\\", \\\"reason\\\": \\\"민감 파일 수정 차단: $CLAUDE_FILE_PATH\\\"}\" && exit 2 || true'"
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/protect_sensitive_files.py\"",
+            "timeout": 5
           }
         ]
       },
@@ -85,7 +41,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash -c 'CMD=\"$CLAUDE_BASH_COMMAND\"; echo \"$CMD\" | grep -qE \"(rm\\s+-rf\\s+/|sudo\\s|chmod\\s+777|mkfs|:\\(\\)\\{|dd\\s+if=.+of=/dev/|>\\s*/dev/sd)\" && echo \"{\\\"decision\\\": \\\"block\\\", \\\"reason\\\": \\\"위험 명령 차단: $CMD\\\"}\" && exit 2 || true'"
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/guard_bash.py\"",
+            "timeout": 90
           }
         ]
       }
@@ -96,7 +53,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "echo '/reflect를 실행하여 이번 세션을 회고하고 개선점을 기록할 수 있습니다.'",
+            "command": "echo '{\"systemMessage\": \"/reflect를 실행하여 이번 세션을 회고하고 개선점을 기록할 수 있습니다.\"}'",
             "timeout": 5
           }
         ]
