@@ -88,6 +88,14 @@ blocked_cmds=(
   $'case "$1" in\n  help) cat <<EOF ;;\nusage\nEOF\nesac\nsudo ls'
   '[[ -f x ]]&& sudo ls' '[[ -f x ]]||sudo ls' 'find . -name x -exec sudo ls \;'
   'time -p sudo ls' 'coproc sudo ls' $'echo hi\r\nsudo ls\r'
+  'x=${line%% #*}; sudo ls' 'echo ${x/ #/}; sudo ls' $'echo ${x:1<<2}\nsudo ls'
+  $'echo ${arr[1<<2]}\nsudo ls' $'arr[1<<2]=x\nsudo ls' $'echo $[1<<2]\nsudo ls'
+  'echo $(( $(sudo ls) + 1 ))' 'echo "$(( $(sudo ls | wc -l) ))"' '(( $(sudo ls) ))' '((sudo ls) | cat)'
+  $'function f { (( x << 1 )); }\nf\nsudo ls' 'for ((i=0;i<1;i++)) do sudo ls; done'
+  'coproc NAME { sudo ls; }' '2>/dev/null sudo ls' '2>&1 sudo ls' '{fd}>/dev/null sudo ls'
+  $'cat <<EOF\\\n\nbody\nEOF\nsudo ls' 'echo `echo \`sudo ls\` `' 'case $x in $(sudo ls)) echo ;; esac'
+  'find . -exec env sudo ls \;' 'find . | xargs -J % sudo cp % /x'
+  $'echo $(\necho ${var/(/x}\nsudo ls\n)' $'echo "${x:-"it\'s"}"; sudo ls; echo \'done\''
 )
 for cmd in "${blocked_cmds[@]}"; do
   expect 2 "blocks: $cmd" block_dangerous_commands.py "$(bash_input "$cmd")"
@@ -118,6 +126,12 @@ allowed_cmds=(
   $'pkgs=(\n  # don\'t reorder\n  jq\n  curl\n)' 'echo $([[ -f x ]])' 'x=$([[ -f a ]]); echo $?'
   $'x=$(cat <<EOF\nhi\nEOF)' 'git -C "$(pwd)" status' 'find . -name "*.py" -exec grep -l sudo {} +'
   $'echo hi\r\nls\r'
+  'v=$(echo ${x#*(})' 'v=$(echo ${line%% #*})' $'echo "${x:-"it\'s"}"; echo \'done\'' 'find . -exec \;'
+  'function f { [[ $x =~ ^(sudo|doas)$ ]] && echo; }' 'function f { case $1 in a) echo;; sudo) echo;; esac; }'
+  $'[[ -n $x &&\n $x =~ ^(sudo|doas)$ ]]' 'case $x in a) sleep 1 &;; sudo) echo;; esac'
+  'ls !(sudo)' 'ls @(sudo|doas)*' $'cat <<EOF\nuse `backticks in docs\nEOF'
+  'echo ${#arr[@]} ${var//a/b} ${var:-default}' 'echo $((1 + (2 * 3)))' 'coproc cat'
+  '2>/dev/null ls' 'for ((i=0;i<3;i++)) do echo $i; done'
 )
 for cmd in "${allowed_cmds[@]}"; do
   expect 0 "allows: $cmd" block_dangerous_commands.py "$(bash_input "$cmd")"
@@ -167,6 +181,9 @@ main_blocked=(
   'git -C "$(pwd)" commit -m x' 'mkdir -p docs && cd docs && echo x > a.md && git add a.md && git commit -m x'
   'cd nonexistent; git commit -m x' '[[ -f x ]]&& git commit -m x'
   $'if (( 1 << n )); then\ngit commit -m x\nfi' 'git switch -; git commit -m x'
+  'mkdir -p sub && git -C sub commit -m x' 'x=${line%% #*}; git commit -m x'
+  'echo $(( $(git commit -m x | wc -l) + 1 ))' $'function f { (( x << 1 )); }\nf\ngit commit -m x'
+  '2>/dev/null git commit -m x' $'echo ${x:1<<2}\ngit commit -m x'
 )
 for cmd in "${main_blocked[@]}"; do
   guard 2 "blocks on main: $cmd" "$cmd" "$MAIN"

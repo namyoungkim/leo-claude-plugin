@@ -1,10 +1,10 @@
 """A small shell reader for the Bash hooks.
 
 It splits a command line into simple commands. Quotes, here-docs, comments,
-line continuations, subshells, command substitutions, arrays, `case` patterns
-and `[[ ]]` tests are all read by the same character-by-character lexer, so
-text inside a string or a here-doc is never mistaken for a command and no
-second scan runs over the raw text.
+line continuations, subshells, command substitutions, parameter expansions,
+arithmetic, arrays, `case` patterns and `[[ ]]` tests are all read by the same
+character-by-character lexer, so text inside a string or a here-doc is never
+mistaken for a command and no second scan runs over the raw text.
 
 It reads the text; it does not expand it. A command built from variables, an
 alias, or a script passed to `sh -c` is not seen. These hooks are guardrails
@@ -28,6 +28,8 @@ UNKNOWN_VALUE = "\x00"
 
 _ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(\[[^\]]*\])?\+?=")
 _ARRAY_START = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(\[[^\]]*\])?\+?=$")
+_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_FD_PREFIX = re.compile(r"^(\d+|\{[A-Za-z_][A-Za-z0-9_]*\})$")
 _RESERVED = {
     "if",
     "then",
@@ -41,8 +43,10 @@ _RESERVED = {
     "time",
     "coproc",
 }
-_WORD_END = " \t\n;&|<>()"
+_WORD_END = " \t\r\n;&|<>()"
+_OPERATORS = (";;&", ";;", ";&", "&&", "||", "|&", ";", "&", "|")
 _CASE_BREAKS = {";;", ";&", ";;&"}
+_EXTGLOB_PREFIXES = "!@?*+"
 
 # wrapper -> (options that take a value, positional arguments before the command)
 _WRAPPERS: Dict[str, Tuple[Set[str], int]] = {
@@ -52,7 +56,20 @@ _WRAPPERS: Dict[str, Tuple[Set[str], int]] = {
     "nohup": (set(), 0),
     "env": ({"-u", "--unset", "-C", "--chdir"}, 0),
     "xargs": (
-        {"-I", "-n", "-P", "-L", "-s", "-d", "-E", "-a", "--max-args", "--max-procs"},
+        {
+            "-I",
+            "-J",
+            "-n",
+            "-P",
+            "-L",
+            "-R",
+            "-s",
+            "-d",
+            "-E",
+            "-a",
+            "--max-args",
+            "--max-procs",
+        },
         0,
     ),
     "timeout": ({"-k", "--kill-after", "-s", "--signal"}, 1),
@@ -90,6 +107,29 @@ class Simple:
     program: str
     args: List[str]
     redirects: List[Tuple[str, str]]
+
+
+def strip_leading(words: List[Word]) -> List[Word]:
+    """Drop the words that come before a command: `if`, `do`, `function NAME`, `coproc NAME {`."""
+    index = 0
+    while index < len(words) and not words[index].quoted:
+        text = words[index].text
+        following = [w.text for w in words[index + 1 : index + 3]]
+        if text == "function":
+            index += 2
+        elif text == "coproc" and following[1:] == ["{"]:
+            index += 2
+        elif text == "time" and following[:1] == ["-p"]:
+            index += 2
+        elif text in _RESERVED:
+            index += 1
+        else:
+            break
+    return words[index:]
+
+
+def _wrap(nested: List[Event]) -> List[Event]:
+    return [Event(OPEN), *nested, Event(CLOSE)] if nested else []
 
 
 class _Lexer:
@@ -139,21 +179,17 @@ class _Lexer:
             self._backtick(self._word())
         elif char == "$":
             self._dollar(self._word())
-        elif (
-            self.in_test
-            and self.current is None
-            and self.text.startswith("]]", self.pos)
-        ):
-            self.words.append(Word("]]"))  # `]]&&` has no space before the operator
-            self.pos += 2
-            self.in_test = False
-        elif self.in_test and char in "()<>|&":
-            self._literal(char)
+        elif self.in_test:
+            self._step_in_test(char)
         elif char in " \t\r":
             self._end_word()
             self.pos += 1
         elif char == "#" and self.current is None:
             self._skip_line()
+        elif (
+            char == "[" and self.current is not None and _NAME.match(self.current.text)
+        ):
+            self._subscript(self.current)
         elif char in "<>" or self.text.startswith("&>", self.pos):
             self._redirect()
         elif char == "\n":
@@ -172,23 +208,24 @@ class _Lexer:
         else:
             self._literal(char)
 
+    def _step_in_test(self, char: str) -> None:
+        """Inside [[ ]]: ( ) < > | & are operators of the test, and a newline is a space."""
+        if self.current is None and self.text.startswith("]]", self.pos):
+            self.words.append(Word("]]"))  # `]]&&` has no space before the operator
+            self.pos += 2
+            self.in_test = False
+        elif char in " \t\r\n":
+            self._end_word()
+            self.pos += 1
+        else:
+            self._literal(char)
+
     # ---- words and commands ------------------------------------------
 
     def _word(self) -> Word:
         if self.current is None:
             self.current = Word("")
         return self.current
-
-    def _command_words(self) -> List[Word]:
-        """The current command's words after leading reserved words such as `if` or `do`."""
-        index = 0
-        while (
-            index < len(self.words)
-            and not self.words[index].quoted
-            and self.words[index].text in _RESERVED
-        ):
-            index += 1
-        return self.words[index:]
 
     def _literal(self, char: str) -> None:
         self._word().text += char
@@ -202,11 +239,9 @@ class _Lexer:
         self.words.append(word)
         if word.quoted:
             return
-        first = len(self._command_words()) == 1
+        first = len(strip_leading(self.words)) == 1
         if first and word.text == "[[":
             self.in_test = True
-        elif self.in_test and word.text == "]]":
-            self.in_test = False
         elif first and word.text == "case":
             self.case_states.append("header")
         elif first and word.text == "esac" and self.case_states:
@@ -225,14 +260,8 @@ class _Lexer:
         self.in_test = False
 
     def _separator(self) -> None:
-        start = self.pos
-        while (
-            self.pos < len(self.text)
-            and self.text[self.pos] in ";&|"
-            and self.pos - start < 3
-        ):
-            self.pos += 1
-        operator = self.text[start : self.pos]
+        operator = next(op for op in _OPERATORS if self.text.startswith(op, self.pos))
+        self.pos += len(operator)
         self._end_command(operator)
         if (
             operator in _CASE_BREAKS
@@ -240,6 +269,15 @@ class _Lexer:
             and self.case_states[-1] == "body"
         ):
             self.case_states[-1] = "pattern"
+
+    def _subscript(self, word: Word) -> None:
+        """name[...]: the subscript is an expression, so `<<` in it is not a here-doc."""
+        end = self.text.find("]", self.pos)
+        if end < 0:
+            self._literal("[")
+            return
+        word.text += self.text[self.pos : end + 1]
+        self.pos = end + 1
 
     # ---- quoting ------------------------------------------------------
 
@@ -293,17 +331,28 @@ class _Lexer:
                 self.pos += 1
         raise ParseError("unterminated double quote")
 
-    # ---- substitutions ------------------------------------------------
+    # ---- substitutions and expansions --------------------------------
 
     def _dollar(self, word: Word, in_double_quote: bool = False) -> None:
-        if self.text.startswith("$((", self.pos):
-            self.pos += 1
-            self._skip_arithmetic()
+        arithmetic_end = (
+            self._arithmetic_end(self.pos + 1)
+            if self.text.startswith("$((", self.pos)
+            else None
+        )
+        if arithmetic_end is not None:
+            word.nested.extend(self._substitutions_in(self.pos + 3, arithmetic_end - 2))
             word.text += UNKNOWN_VALUE
+            self.pos = arithmetic_end
         elif self.text.startswith("$(", self.pos):
             inner = _Lexer(self.text, self.pos + 2, until_paren=True)
             word.nested.extend(inner.run())
             self.pos = inner.pos
+            word.text += UNKNOWN_VALUE
+        elif self.text.startswith("${", self.pos):
+            self._parameter(word, in_double_quote)
+        elif self.text.startswith("$[", self.pos):
+            end = self.text.find("]", self.pos)
+            self.pos = len(self.text) if end < 0 else end + 1
             word.text += UNKNOWN_VALUE
         elif self.text.startswith("$'", self.pos) and not in_double_quote:
             self._ansi_quote(word)
@@ -311,40 +360,94 @@ class _Lexer:
             word.text += "$"
             self.pos += 1
 
+    def _parameter(self, word: Word, in_double_quote: bool) -> None:
+        """${...}: one word. `#`, `(`, `<<` and quotes inside it belong to the expansion."""
+        word.text += "${"
+        self.pos += 2
+        while self.pos < len(self.text):
+            char = self.text[self.pos]
+            if char == "}":
+                word.text += "}"
+                self.pos += 1
+                return
+            if char == "\\":
+                word.text += self.text[self.pos + 1 : self.pos + 2]
+                self.pos += 2
+            elif char == "'" and not in_double_quote:
+                self._single_quote(word)
+            elif char == '"':
+                self._double_quote(word)
+            elif char == "`":
+                self._backtick(word)
+            elif char == "$":
+                self._dollar(word, in_double_quote)
+            else:
+                word.text += char
+                self.pos += 1
+        raise ParseError("unterminated ${...}")
+
     def _backtick(self, word: Word) -> None:
         end = self.pos + 1
         while end < len(self.text) and self.text[end] != "`":
             end += 2 if self.text[end] == "\\" else 1
         if end >= len(self.text):
             raise ParseError("unterminated backtick")
-        word.nested.extend(_Lexer(self.text[self.pos + 1 : end]).run())
+        body = self.text[self.pos + 1 : end].replace(
+            "\\`", "`"
+        )  # nested backticks are escaped
+        word.nested.extend(_Lexer(body).run())
         word.text += UNKNOWN_VALUE
         self.pos = end + 1
 
-    def _skip_arithmetic(self) -> None:
-        """Skip ((...)) starting at self.pos; arithmetic holds no commands."""
+    def _arithmetic_end(self, start: int) -> Optional[int]:
+        """Index just past `((...))` opening at start, or None when it is not arithmetic.
+
+        `((a) | b)` is two nested subshells: its outer `)` does not directly
+        follow the inner one, so it does not end in `))`.
+        """
         depth = 0
-        while self.pos < len(self.text):
-            char = self.text[self.pos]
-            self.pos += 1
+        inner_close = -1
+        for index in range(start, len(self.text)):
+            char = self.text[index]
             if char == "(":
                 depth += 1
             elif char == ")":
                 depth -= 1
-                if depth == 0:
-                    return
-        raise ParseError("unterminated arithmetic expression")
+                if depth == 1:
+                    inner_close = index
+                elif depth == 0:
+                    return index + 1 if inner_close == index - 1 else None
+        return None
+
+    def _substitutions_in(self, start: int, end: int) -> List[Event]:
+        """Arithmetic holds no commands of its own, but $(...) inside it still runs."""
+        return _Lexer(self.text[start:end]).scan_substitutions()
 
     # ---- parentheses --------------------------------------------------
 
     def _open_paren(self) -> None:
-        command = self._command_words()
+        command = strip_leading(self.words)
         at_start = self.current is None and (not command or command[-1].text == "for")
         word = self.current
-        if at_start and self.text.startswith("((", self.pos):
-            self._skip_arithmetic()
+        arithmetic_end = (
+            self._arithmetic_end(self.pos)
+            if at_start and self.text.startswith("((", self.pos)
+            else None
+        )
+        if arithmetic_end is not None:
+            if command:  # `for ((...)) do cmd`: the loop header is not a command
+                self.words.pop()
+            self.events.extend(self._substitutions_in(self.pos + 2, arithmetic_end - 2))
+            self.pos = arithmetic_end
         elif word is not None and not word.quoted and _ARRAY_START.match(word.text):
             self._read_array(word)
+        elif (
+            word is not None
+            and not word.quoted
+            and word.text[-1:] in _EXTGLOB_PREFIXES
+            and word.text[-1:]
+        ):
+            self._read_extglob(word)
         elif self._is_function_definition(command):
             name = (self.current or command[0]).text
             self.current, self.words = None, []
@@ -360,6 +463,18 @@ class _Lexer:
         count = len(command) + (1 if self.current is not None else 0)
         rest = self.text[self.pos + 1 :].lstrip(" \t")
         return count == 1 and rest.startswith(")")
+
+    def _read_extglob(self, word: Word) -> None:
+        """!(a|b), @(a|b) and friends are patterns, not subshells."""
+        depth = 0
+        while self.pos < len(self.text):
+            char = self.text[self.pos]
+            word.text += char
+            self.pos += 1
+            depth += {"(": 1, ")": -1}.get(char, 0)
+            if depth == 0:
+                return
+        raise ParseError("unterminated pattern")
 
     def _read_array(self, word: Word) -> None:
         """name=(...): the elements are data, but substitutions in them still run."""
@@ -392,8 +507,7 @@ class _Lexer:
         waiting = bool(self.case_states) and self.case_states[-1] == "pattern"
         return waiting and self.current is None and not self.words
 
-    def _skip_case_pattern(self) -> None:
-        """Skip `pattern)`; a pattern is matched against a value, it is not a command."""
+    def _skip_blank(self) -> None:
         while self.pos < len(self.text):
             char = self.text[self.pos]
             if char == "\n":
@@ -404,21 +518,31 @@ class _Lexer:
             elif char == "#":
                 self._skip_line()
             else:
-                break
+                return
+
+    def _skip_case_pattern(self) -> None:
+        """Skip `pattern)`: it is matched against a value, but substitutions in it still run."""
+        self._skip_blank()
         after = self.text[self.pos + 4 : self.pos + 5]
         if self.text.startswith("esac", self.pos) and (not after or after in _WORD_END):
             self.case_states.pop()
             return
+        pattern = Word("")
         while self.pos < len(self.text):
             char = self.text[self.pos]
             if char == ")":
                 self.pos += 1
                 self.case_states[-1] = "body"
+                self.events.extend(_wrap(pattern.nested))
                 return
             if char == "'":
-                self._single_quote(Word(""))
+                self._single_quote(pattern)
             elif char == '"':
-                self._double_quote(Word(""))
+                self._double_quote(pattern)
+            elif char == "`":
+                self._backtick(pattern)
+            elif char == "$":
+                self._dollar(pattern)
             else:
                 self.pos += 2 if char == "\\" else 1
         self.case_states.pop()  # no pattern left: the text ends inside the case
@@ -426,6 +550,12 @@ class _Lexer:
     # ---- redirections and here-docs ----------------------------------
 
     def _redirect(self) -> None:
+        if (
+            self.current is not None
+            and not self.current.quoted
+            and _FD_PREFIX.match(self.current.text)
+        ):
+            self.current = None  # the 2 of `2>file` belongs to the redirection
         self._end_word()
         start = self.pos
         self.pos += 1
@@ -456,16 +586,15 @@ class _Lexer:
             elif char == '"':
                 self._double_quote(word)
             elif char == "\\":
-                self._backslash_into(word)
+                if self.text[self.pos + 1 : self.pos + 2] == "\n":
+                    break  # a line continuation after the delimiter
+                word.text += self.text[self.pos + 1 : self.pos + 2]
+                word.quoted = True
+                self.pos += 2
             else:
                 word.text += char
                 self.pos += 1
         return word.text, word.quoted
-
-    def _backslash_into(self, word: Word) -> None:
-        word.text += self.text[self.pos + 1 : self.pos + 2]
-        word.quoted = True
-        self.pos += 2
 
     def _consume_heredocs(self) -> None:
         """Read the here-doc bodies that start on the line after their command."""
@@ -495,19 +624,25 @@ class _Lexer:
                 self.events.extend(_Lexer("\n".join(body)).scan_substitutions())
 
     def scan_substitutions(self) -> List[Event]:
-        """Treat the text as here-doc data: only substitutions in it are commands."""
+        """Treat the text as data (a here-doc body, arithmetic): only substitutions in it are commands."""
         holder = Word("")
         while self.pos < len(self.text):
             char = self.text[self.pos]
             if char == "\\":
                 self.pos += 2
             elif char == "`":
-                self._backtick(holder)
+                self._data_backtick(holder)
             elif self.text.startswith("$(", self.pos):
                 self._dollar(holder)
             else:
                 self.pos += 1
-        return [Event(OPEN), *holder.nested, Event(CLOSE)] if holder.nested else []
+        return _wrap(holder.nested)
+
+    def _data_backtick(self, holder: Word) -> None:
+        try:
+            self._backtick(holder)
+        except ParseError:
+            self.pos += 1  # a lone backtick in prose is data
 
     def _skip_line(self) -> None:
         end = self.text.find("\n", self.pos)
@@ -568,19 +703,11 @@ def simplify(words: List[Word]) -> Optional[Simple]:
             index += 1
 
     while plain:
-        head = plain[0]
-        name = os.path.basename(head.text)
-        if not head.quoted and head.text == "function":
-            plain = plain[2:]
-        elif (
-            not head.quoted
-            and head.text == "time"
-            and [w.text for w in plain[1:2]] == ["-p"]
-        ):
-            plain = plain[2:]
-        elif (not head.quoted and head.text in _RESERVED) or _ASSIGNMENT.match(
-            head.text
-        ):
+        stripped = strip_leading(plain)
+        name = os.path.basename(stripped[0].text) if stripped else ""
+        if len(stripped) < len(plain):
+            plain = stripped
+        elif _ASSIGNMENT.match(plain[0].text):
             plain = plain[1:]
         elif name in _WRAPPERS:
             unwrapped = _skip_wrapper(name, plain[1:])

@@ -145,6 +145,17 @@ def existing_directory(directory: str) -> str:
     return directory
 
 
+def _existing_locations(directory: str, location: List[str]) -> List[str]:
+    """Point `-C <dir>` at the nearest existing parent when the command creates <dir> first."""
+    resolved = list(location)
+    for index, option in enumerate(resolved[:-1]):
+        if option == "-C":
+            resolved[index + 1] = existing_directory(
+                os.path.join(directory, resolved[index + 1])
+            )
+    return resolved
+
+
 def git_output(directory: str, call: GitCall, *query: str) -> Optional[str]:
     try:
         result = subprocess.run(
@@ -249,6 +260,9 @@ def lint(state: State, top: str) -> None:
 
 def handle_git(state: State, call: GitCall) -> None:
     directory = existing_directory(state.directory)
+    call = GitCall(
+        _existing_locations(directory, call.location), call.subcommand, call.args
+    )
     top = git_output(directory, call, "rev-parse", "--show-toplevel")
     if top is None:
         return

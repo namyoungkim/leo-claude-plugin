@@ -60,9 +60,8 @@ def _find_exec_reason(args: List[str]) -> Optional[str]:
         inner = args[index + 1 :]
         stops = [i for i, a in enumerate(inner) if a in (";", "+")]
         inner = inner[: stops[0]] if stops else inner
-        reason = reason_for(
-            shell_parse.Simple(os.path.basename(inner[0]), inner[1:], [])
-        )
+        simple = shell_parse.simplify([shell_parse.Word(a) for a in inner])
+        reason = reason_for(simple) if simple else None
         if reason:
             return reason
     return None

@@ -26,9 +26,9 @@ Major version: hook behavior changes. Hooks that never ran now block.
   here-docs, comments, subshells and command substitutions, and strips
   assignments and wrappers such as `time`, `env` and `xargs`. Text inside a
   string is no longer taken for a command, and `FOO=1 sudo ls` no longer
-  slips through. Here-docs, arrays, `case` patterns, `[[ ]]` tests and
-  function definitions are read by the same lexer; no regex runs over the
-  raw command.
+  slips through. Here-docs, parameter expansions, arithmetic, arrays,
+  `case` patterns, `[[ ]]` tests and function definitions are read by the
+  same lexer; no regex runs over the raw command.
 - The commit guard follows `cd`, `git -C` and branch switches inside the
   command: `git switch -c feature/x && git commit` on main is allowed, and
   `git switch main && git commit` on a feature branch is blocked. The first
