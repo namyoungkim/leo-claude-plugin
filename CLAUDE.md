@@ -34,6 +34,11 @@ plugin.json의 version 필드는 SemVer를 따른다.
 - ALWAYS: Hook 추가 전 글로벌(`~/.claude/settings.json`)과 프로젝트(`hooks/hooks.json`) 중복 확인
 - ALWAYS: 프로젝트별 Hook은 프로젝트 hooks.json에, 범용 Hook은 글로벌 설정에 배치
 - NOTE: 글로벌/프로젝트 훅이 같은 이벤트+matcher에 등록되면 2중 실행됨 (성능 낭비)
+- 훅 입력은 stdin JSON에서 읽는다 (`hooks/hook_io.py`의 `read_input`, `get_str`). `$CLAUDE_FILE_PATH`, `$CLAUDE_BASH_COMMAND` 같은 환경 변수는 전달되지 않아 빈 값이 되고, 훅은 오류 없이 모든 입력을 통과시킨다.
+- matcher에는 도구 이름만 쓴다 (`Bash`, `Edit|Write`). `Bash(git commit:*)` 같은 권한 규칙 문법은 matcher에서 일치하지 않아 훅이 실행되지 않는다. 명령별 분기는 스크립트 안에서 한다.
+- Bash 명령을 검사하는 훅은 정규식으로 명령 문자열을 직접 뒤지지 않고 `hooks/shell_parse.py`로 읽는다. 정규식은 따옴표·heredoc 안의 텍스트를 명령으로 오인하고(잘못된 차단), 접두어나 두 번째 인자를 놓친다(잘못된 통과).
+- 읽을 수 없는 입력(깨진 JSON, 닫히지 않은 따옴표)은 exit 1로 드러낸다. exit 0으로 넘기지 않는다.
+- 훅을 추가하거나 고치면 `tests/hooks/test-hooks.sh`에 차단되는 입력과 통과하는 입력을 모두 넣는다. exit code만 보는 검증은 아무 일도 하지 않는 훅을 통과시킨다.
 
 ## 개발 환경
 - ALWAYS: Visor 사용 시 `full` preset 권장 (최대 컨텍스트)
@@ -61,8 +66,12 @@ leo-claude-plugin/
 ├── commands/                 # 슬래시 명령어 (7개)
 │   └── <command-name>.md
 ├── references/               # 에이전트·명령어 간 공유 참조
-├── hooks/                   # 훅 설정 (자동 로드)
-│   └── hooks.json
+├── hooks/                   # 훅 설정 (자동 로드) + 훅 스크립트
+│   ├── hooks.json
+│   ├── hook_io.py           # stdin JSON 입력, 차단·보고 출력
+│   ├── shell_parse.py       # Bash 명령 리더
+│   └── *.py
+├── tests/hooks/             # 훅 동작 테스트
 ├── templates/               # 프로젝트 스캐폴딩 템플릿
 │   └── project/
 ├── docs/                    # 설계 문서
@@ -161,7 +170,7 @@ disable-model-invocation: true            # 선택: 수동 호출만 허용
         "hooks": [
           {
             "type": "command",
-            "command": "bash -c '...'",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/<script>.py\"",
             "timeout": 10
           }
         ]

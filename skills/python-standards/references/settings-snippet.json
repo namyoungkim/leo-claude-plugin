@@ -21,13 +21,13 @@
         "hooks": [
           {
             "type": "command",
-            "command": "cd $CLAUDE_PROJECT_DIR && FILE=$(echo $CLAUDE_FILE_PATH 2>/dev/null | grep '\\.py$'); if [ -n \"$FILE\" ]; then uv run ruff format --quiet \"$FILE\" 2>/dev/null; uv run ruff check --fix --quiet \"$FILE\" 2>/dev/null; fi; true",
-            "timeout": 15000
+            "command": "command -v jq >/dev/null 2>&1 || { echo 'format hook: jq is required' >&2; exit 1; }; f=$(jq -r '.tool_input.file_path // empty'); case \"$f\" in *.py) cd \"$CLAUDE_PROJECT_DIR\" || exit 0; uv run ruff format --quiet \"$f\" 2>/dev/null; uv run ruff check --fix --quiet \"$f\" 2>/dev/null ;; esac; true",
+            "timeout": 15
           },
           {
             "type": "command",
-            "command": "cd $CLAUDE_PROJECT_DIR && FILE=$(echo $CLAUDE_FILE_PATH 2>/dev/null | grep '\\.py$'); if [ -n \"$FILE\" ]; then uv run ty check \"$FILE\" 2>&1 | head -20; fi; true",
-            "timeout": 30000
+            "command": "command -v jq >/dev/null 2>&1 || { echo 'format hook: jq is required' >&2; exit 1; }; command -v uv >/dev/null 2>&1 || exit 0; f=$(jq -r '.tool_input.file_path // empty'); case \"$f\" in *.py) cd \"$CLAUDE_PROJECT_DIR\" || exit 0; out=$(uv run ty check \"$f\" 2>&1) || { echo \"$out\" | head -20 >&2; exit 2; } ;; esac; true",
+            "timeout": 30
           }
         ]
       }

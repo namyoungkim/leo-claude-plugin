@@ -31,8 +31,9 @@ Claude Code 플러그인. Skills, Agents, Commands, Hooks, Templates 포함.
 ### 3. 일상 개발
 
 - **자동 포맷팅**: `.py`, `.rs`, `.go`, `.ts/.tsx` 파일 편집 시 훅이 자동 포맷
-- **보호 훅**: `.env`, `.pem` 등 민감 파일 편집 차단
+- **보호 훅**: `.env`, `.pem` 등 민감 파일 편집 차단 (`.env.example` 같은 템플릿은 허용)
 - **위험 명령 차단**: `rm -rf /`, `sudo`, `chmod 777` 등 차단
+- **main 직접 커밋 차단**: `main`/`master`에서의 `git commit` 차단. 저장소에 `.claude/allow-main-commits` 파일을 두면 그 저장소만 허용
 - **스킬 자동 트리거**: 언어별 코딩 표준이 컨텍스트에 따라 자동 활성화
 
 ### 4. 코드 리뷰
@@ -159,10 +160,12 @@ Claude Code 플러그인. Skills, Agents, Commands, Hooks, Templates 포함.
 
 ### Hooks
 
-- **PostToolUse (포맷팅)**: Python(ruff), Rust(rustfmt), Go(gofmt), TypeScript(prettier) 자동 포맷
+- **PostToolUse (포맷팅)**: Python(ruff), Rust(rustfmt), Go(gofmt), TypeScript(프로젝트에 설치된 prettier) 자동 포맷
 - **PreToolUse (보호)**: 민감 파일(.env, .pem, credentials) 편집 차단
-- **PreToolUse (안전)**: 위험 명령(rm -rf /, sudo, chmod 777) 차단
-- **PreToolUse (린트)**: git commit 전 언어별 린트+자동수정 (ruff, clippy, golangci-lint, eslint)
+- **PreToolUse (안전)**: 위험 명령(`rm -rf /`·`~`, sudo, chmod 777, mkfs, 디스크 장치 쓰기) 차단
+- **PreToolUse (커밋)**: main/master 직접 커밋 차단, git commit 전 언어별 린트 실패를 Claude에게 보고 (ruff, clippy, golangci-lint, eslint — 파일은 수정하지 않고 커밋도 막지 않음)
+
+훅은 Python 스크립트이며 Claude Code가 stdin으로 주는 JSON을 읽는다 (`python3` 3.9 이상 필요, 추가 패키지 없음). Bash 명령은 따옴표·heredoc·주석을 구분해 읽으므로 문자열 안의 `sudo`나 `git commit`은 명령으로 보지 않는다. 변수로 조립한 명령이나 `sh -c`에 넘긴 스크립트는 보지 못한다: 협조적인 에이전트를 위한 가드레일이지 샌드박스가 아니다. 동작 테스트: `bash tests/hooks/test-hooks.sh`
 
 ## 구조
 
@@ -245,8 +248,13 @@ leo-claude-plugin/
 │   ├── code-review.md
 │   └── init-project.md
 ├── references/               # 에이전트·명령어·스킬 간 공유 참조 (5개 문서)
-├── hooks/                    # 훅 설정
-│   └── hooks.json
+├── hooks/                    # 훅 설정과 훅 스크립트
+│   ├── hooks.json
+│   ├── hook_io.py            # stdin JSON 입력, 차단·보고 출력
+│   ├── shell_parse.py        # Bash 명령 리더 (따옴표, heredoc, 서브셸)
+│   ├── guard_bash.py         # Bash 호출마다 도는 진입점 (위험 명령 차단 + 커밋 가드)
+│   └── *.py                  # 포맷, 민감 파일 보호, 위험 명령 차단, 커밋 가드
+├── tests/hooks/              # 훅 동작 테스트 (validate.sh가 실행)
 ├── templates/                # 프로젝트 스캐폴딩 템플릿
 │   └── project/
 │       ├── CLAUDE.md
